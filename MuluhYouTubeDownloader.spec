@@ -8,6 +8,7 @@ assets = (
     "OpenSans-Regular.ttf",
     "OpenSans-Bold.ttf",
     "OpenSans-OFL.txt",
+    "version.ini",
 )
 
 analysis = Analysis(

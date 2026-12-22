@@ -218,7 +218,7 @@ class Downloader:
             if code or file_path is None or not file_path.is_file():
                 raise RuntimeError("\n".join(errors[-3:]) or "yt-dlp didn’t produce a file. Try another format or link.")
             terminal = {"phase": "done", "message": "Download complete",
-                        "filename": file_path.name, "percent": 100}
+                        "filename": file_path.name, "filepath": str(file_path), "percent": 100}
         except Canceled:
             pass
         except (OSError, ValueError, RuntimeError, TypeError) as error:

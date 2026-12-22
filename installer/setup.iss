@@ -1,5 +1,5 @@
 #define AppName "MuluhYouTubeDownloader"
-#define AppVersion "1.0.0"
+#define AppVersion ReadIni(SourcePath + "..\app\version.ini", "app", "version", "")
 #define AppExe "MuluhYouTubeDownloader.exe"
 #define AppURL "https://github.com/FronterGit/MuluhYouTubeDownloader"
 #ifndef AppBinary
@@ -65,6 +65,7 @@ Name: "{userdesktop}\{#ShortcutName}"; Filename: "{app}\{#AppExe}"; WorkingDir: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Run {#AppName}"; Flags: postinstall nowait skipifsilent unchecked
+Filename: "{app}\{#AppExe}"; Flags: nowait skipifnotsilent; Check: IsAutomaticUpdate
 
 [Code]
 var
@@ -72,6 +73,42 @@ var
 
 function MoveFileEx(const ExistingFile, NewFile: String; Flags: Cardinal): Boolean;
   external 'MoveFileExW@kernel32.dll stdcall';
+function OpenProcess(Access: Cardinal; Inherit: Boolean; ProcessId: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Process: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsAutomaticUpdate: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:AUTOUPDATE|0}') = '1');
+end;
+
+function WaitForAppExit(ProcessId: Integer): Boolean;
+var
+  Process: THandle;
+begin
+  Result := True;
+  if ProcessId <= 0 then
+    exit;
+  Process := OpenProcess($00100000, False, ProcessId);
+  if Process = 0 then
+    exit;
+  Result := WaitForSingleObject(Process, 15000) = 0;
+  CloseHandle(Process);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if IsAutomaticUpdate then
+  begin
+    if not WaitForAppExit(StrToIntDef(ExpandConstant('{param:WAITFORPID|0}'), 0)) or
+      not WaitForAppExit(StrToIntDef(ExpandConstant('{param:WAITFORPARENT|0}'), 0)) then
+      Result := 'Close MuluhYouTubeDownloader before installing the update.';
+  end;
+end;
 
 function HasAbsolutePath(const Path: String): Boolean;
 begin

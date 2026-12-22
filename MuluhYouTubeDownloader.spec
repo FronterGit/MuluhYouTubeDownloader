@@ -4,6 +4,7 @@ from pathlib import Path
 app = Path(SPECPATH) / "app"
 assets = (
     "icon.ico",
+    "icon.png",
     "Third-party notices.txt",
     "OpenSans-Regular.ttf",
     "OpenSans-Bold.ttf",

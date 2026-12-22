@@ -1,7 +1,6 @@
 import ctypes
 from ctypes import wintypes
 from dataclasses import asdict
-from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -17,7 +16,9 @@ import webbrowser
 
 from tkinterdnd2 import COPY, DND_TEXT, REFUSE_DROP, TkinterDnD
 
-from downloader import APP_NAME, DESTINATION, H264_MP4, RUNTIME, VIDEO, Downloader, youtube_url
+from changelog import RELEASE_NOTES
+from download_tools import UPDATE_ERRORS, check_tool_updates, install_tool
+from downloader import APP_NAME, DESTINATION, ENCODING_DEVICES, H264_MP4, RUNTIME, VIDEO, Downloader, youtube_url
 from palettes import PALETTES
 from preferences import Options, load_options, write_setting
 from rounded_button import rounded_background
@@ -26,6 +27,7 @@ from updater import APP_VERSION, REPOSITORY, download_installer, find_update, in
 
 FONT = "Segoe UI"
 DISPLAY_FONT = "Open Sans"
+DISPLAY_VERSION = APP_VERSION.removesuffix(".0")
 FOLDER_SETTING = RUNTIME / "save-folder.txt"
 OPTIONS_SETTING = RUNTIME / "options.json"
 FORMATS = {"MP4 video": "mp4", "MP4 (H.264 + AAC)": H264_MP4, "MKV video": "mkv", "MP3 audio": "mp3",
@@ -50,11 +52,11 @@ class ReelDrop:
         self.downloader = Downloader()
         self.closing = False
         self.poll_after = None
-        self.startup_after = None
+        self.startup_splash = None
         self.available_update = None
+        self.tool_updates = []
         self.update_busy = False
         self.installing_update = False
-        self.pending_auto_update = False
         self.silent_update = False
         self.is_installed = installed_copy()
         self.update_stop = threading.Event()
@@ -72,6 +74,7 @@ class ReelDrop:
         self.palette_name = tk.StringVar(value=options.palette)
         self.auto_update = tk.BooleanVar(value=options.auto_update)
         self.open_download = tk.BooleanVar(value=options.open_download)
+        self.encoding_device = tk.StringVar(value=options.encoding_device)
         self.palette = PALETTES[options.palette]
         self.theme_widgets = []
         root.title(f"{APP_NAME} — YouTube downloader")
@@ -85,8 +88,44 @@ class ReelDrop:
         root.bind("<Map>", self.schedule_repaint, add="+")
         self.entry.focus_set()
         self.tick()
-        if self.auto_update.get():
-            self.startup_after = root.after(350, self.startup_update_check)
+
+    def open(self):
+        if not self.auto_update.get():
+            self.show_main_window()
+            return
+
+        splash = tk.Toplevel(self.root)
+        splash.withdraw()
+        splash.title(APP_NAME)
+        splash.iconbitmap(str(Path(__file__).with_name("icon.ico")))
+        splash.resizable(False, False)
+        splash.configure(bg=self.palette.paper)
+        splash.protocol("WM_DELETE_WINDOW", self.close)
+        self.startup_splash = splash
+        self.splash_status = tk.Label(
+            splash, text="Looking for updates…", font=(DISPLAY_FONT, 12, "bold"),
+            bg=self.palette.paper, fg=self.palette.text, width=30,
+            padx=self.px(18), pady=self.px(22),
+        )
+        self.splash_status.pack()
+        splash.update_idletasks()
+        x = (splash.winfo_screenwidth() - splash.winfo_reqwidth()) // 2
+        y = (splash.winfo_screenheight() - splash.winfo_reqheight()) // 2
+        splash.geometry(f"+{x}+{y}")
+        splash.deiconify()
+        self.check_updates()
+
+    def show_main_window(self):
+        self.root.deiconify()
+        if self.startup_splash is not None:
+            self.startup_splash.destroy()
+            self.startup_splash = None
+        self.entry.focus_set()
+
+    def set_update_status(self, text):
+        self.update_button.configure(text=text)
+        if self.startup_splash is not None:
+            self.splash_status.configure(text=text)
 
     def px(self, value):
         return round(value * self.scale)
@@ -218,7 +257,7 @@ class ReelDrop:
         for widget, roles in self.theme_widgets:
             widget.configure(**{option: getattr(palette, role) for option, role in roles.items()})
         # Tk keeps previously opened dropdown listboxes alive.
-        for menu in (self.format_menu, self.quality_menu):
+        for menu in (self.format_menu, self.quality_menu, self.device_menu):
             listbox = f"{menu}.popdown.f.l"
             if self.root.tk.call("winfo", "exists", listbox):
                 self.root.tk.call(listbox, "configure", "-background", palette.panel, "-foreground", palette.text,
@@ -246,18 +285,22 @@ class ReelDrop:
         self.configure_download_button(self.style)
         header = self.frame(self.root, "band", padx=24, pady=10)
         header.pack(fill="x")
-        self.label(header, "↓", "soft", "soft_text", (DISPLAY_FONT, 19, "bold"), width=2).pack(side="left")
+        self.app_icon = tk.PhotoImage(file=str(Path(__file__).with_name("icon.png")))
+        self.paint(tk.Label(header, image=self.app_icon, borderwidth=0), bg="band").pack(side="left")
         self.label(header, APP_NAME, "band", "band_text", (DISPLAY_FONT, 13, "bold")).pack(side="left", padx=10)
-        self.label(header, f"v{APP_VERSION}", "band", "detail", (FONT, 9)).pack(side="right")
+        self.label(header, f"v{DISPLAY_VERSION}", "band", "detail", (FONT, 9)).pack(side="right")
         self.tabs = ttk.Notebook(self.root)
         self.tabs.pack(fill="both", expand=True, padx=20, pady=(10, 0))
         self.tabs.enable_traversal()
         self.download_page = self.frame(self.tabs, "paper", padx=6, pady=10)
         self.options_page = self.frame(self.tabs, "paper", padx=6, pady=10)
+        changelog_page = self.frame(self.tabs, "paper", padx=6, pady=10)
         self.tabs.add(self.download_page, text="Download", underline=0)
         self.tabs.add(self.options_page, text="Options", underline=0)
+        self.tabs.add(changelog_page, text="Changelog", underline=0)
         self.build_download(self.download_page)
         self.build_options(self.options_page)
+        self.build_changelog(changelog_page)
         self.apply_palette()
 
     def build_download(self, body):
@@ -368,6 +411,14 @@ class ReelDrop:
                        (FONT, 9)).pack(anchor="w", padx=(20, 0))
         ttk.Checkbutton(behavior, text="Automatically open file after downloading",
                         variable=self.open_download, command=self.save_options).pack(anchor="w", pady=3)
+        device_row = self.frame(behavior, "panel")
+        device_row.pack(fill="x", pady=(8, 2))
+        self.label(device_row, "H.264 encoding device", "panel", "text",
+                   (DISPLAY_FONT, 10, "bold")).pack(side="left")
+        self.device_menu = ttk.Combobox(device_row, textvariable=self.encoding_device, state="readonly",
+                                        values=ENCODING_DEVICES, width=19)
+        self.device_menu.pack(side="right")
+        self.device_menu.bind("<<ComboboxSelected>>", self.save_encoding_device)
         ttk.Button(body, text="GitHub ↗", command=self.open_github).pack(anchor="w", pady=(12, 0))
 
     def change_palette(self):
@@ -376,12 +427,38 @@ class ReelDrop:
         self.save_options()
 
     def save_options(self):
-        options = Options(self.palette_name.get(), self.auto_update.get(), self.open_download.get())
+        options = Options(self.palette_name.get(), self.auto_update.get(), self.open_download.get(),
+                          self.encoding_device.get())
         try:
             write_setting(OPTIONS_SETTING, json.dumps(asdict(options)))
         except OSError as error:
             messagebox.showwarning("Couldn’t save options", f"These options apply until you close the app.\n\n{error}",
                                    parent=self.root)
+
+    def save_encoding_device(self, event):
+        event.widget.selection_clear()
+        self.save_options()
+
+    def build_changelog(self, body):
+        card = self.card(body)
+        card.pack(fill="both", expand=True)
+        notes = self.paint(
+            tk.Text(card, width=1, height=10, wrap="word", borderwidth=0, padx=4, pady=4,
+                    highlightthickness=1, font=(FONT, 11)),
+            bg="panel", fg="text", highlightbackground="panel", highlightcolor="focus",
+            selectbackground="band", selectforeground="band_text",
+        )
+        scroll = ttk.Scrollbar(card, orient="vertical", command=notes.yview)
+        notes.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        notes.pack(side="left", fill="both", expand=True)
+        notes.tag_configure("version", font=(DISPLAY_FONT, 17, "bold"), spacing1=10, spacing3=7)
+        notes.tag_configure("change", lmargin2=self.px(16), spacing3=5)
+        for version, changes in RELEASE_NOTES:
+            notes.insert("end", f"v{version}\n", "version")
+            for change in changes:
+                notes.insert("end", f"•  {change}\n", "change")
+        notes.configure(state="disabled")
 
     @staticmethod
     def open_github():
@@ -434,7 +511,8 @@ class ReelDrop:
             self.entry.focus_set()
             return
         if self.downloader.start(
-            url, FORMATS[self.format.get()], self.quality_options[self.quality.get()], Path(self.folder.get())
+            url, FORMATS[self.format.get()], self.quality_options[self.quality.get()],
+            Path(self.folder.get()), self.encoding_device.get(),
         ):
             self.error.set("")
             self.render(self.downloader.snapshot())
@@ -479,7 +557,10 @@ class ReelDrop:
         if self.update_busy or self.downloader.snapshot()["phase"] in ACTIVE:
             return
         if self.available_update is None:
-            self.check_updates(manual=True)
+            if self.tool_updates:
+                self.install_tool_updates()
+            else:
+                self.check_updates(manual=True)
             return
         update = self.available_update
         if messagebox.askyesno("Install update",
@@ -492,7 +573,7 @@ class ReelDrop:
         def run():
             try:
                 result = action()
-            except (OSError, ValueError, RuntimeError, HTTPException) as error:
+            except UPDATE_ERRORS as error:
                 self.update_messages.put((callback, None, error))
             else:
                 self.update_messages.put((callback, result, None))
@@ -503,38 +584,94 @@ class ReelDrop:
         if self.update_busy:
             return
         self.update_busy = True
-        self.update_button.configure(text="Checking for updates…", state="disabled")
-        self.start_update_task(find_update, lambda value, error: self.finish_update_check(value, error, manual))
+        self.update_button.configure(state="disabled")
+        self.set_update_status("Looking for updates…")
+        def search():
+            try:
+                update, app_error = find_update(), None
+            except UPDATE_ERRORS as error:
+                update, app_error = None, str(error)
+            tools, tool_errors = check_tool_updates(RUNTIME)
+            return update, app_error, tools, tool_errors
 
-    def startup_update_check(self):
-        self.startup_after = None
-        if self.auto_update.get():
-            self.check_updates()
+        self.start_update_task(search, lambda result, error: self.finish_update_check(result, error, manual))
 
-    def finish_update_check(self, update, error, manual):
+    def finish_update_check(self, result, error, manual):
         self.update_busy = False
+        update, app_error, self.tool_updates, tool_errors = result if result is not None else (None, str(error), [], [])
         self.available_update = update
-        self.pending_auto_update = update is not None and not manual and self.auto_update.get()
         self.refresh_update_button()
-        if self.closing or not manual:
+        if self.closing:
             return
-        if error is not None:
-            messagebox.showerror("Couldn’t check for updates", str(error), parent=self.root)
+        if not manual:
+            if update is None:
+                self.show_main_window()
+            else:
+                self.install_update(update, automatic=True)
+            return
+        details = []
+        if app_error:
+            details.append(f"App: {app_error}")
+        if self.tool_updates:
+            names = ", ".join(f"{tool.name} {asset.version}" for tool, asset in self.tool_updates)
+            details.append(f"Download tool updates available: {names}.")
+        details.extend(tool_errors)
+        if app_error or tool_errors:
+            messagebox.showwarning("Some updates couldn’t be checked", "\n\n".join(details), parent=self.root)
         elif update is None:
-            messagebox.showinfo("Updates", f"Version {APP_VERSION} is up to date.", parent=self.root)
+            caption = "\n\n".join(details) or f"Version {DISPLAY_VERSION} and your installed download tools are up to date."
+            messagebox.showinfo("Updates", caption, parent=self.root)
 
     def refresh_update_button(self):
-        caption = f"Install update v{self.available_update.version}" if self.available_update else "Check for updates"
+        caption = "Check for updates"
+        if self.available_update:
+            caption = f"Install update v{self.available_update.version}"
+        elif self.tool_updates:
+            caption = "Update download tools"
         busy = self.downloader.snapshot()["phase"] in ACTIVE
         self.update_button.configure(text=caption, state="disabled" if busy else "normal")
 
+    def install_tool_updates(self):
+        self.update_busy = True
+        self.installing_update = True
+        self.update_stop.clear()
+        self.update_button.configure(text="Updating download tools…")
+        self.render(self.downloader.snapshot())
+        updates = list(self.tool_updates)
+
+        def install():
+            for tool, asset in updates:
+                def report(percent):
+                    self.update_messages.put((self.show_tool_update_progress, (tool.name, percent), None))
+
+                install_tool(RUNTIME, tool, asset, report, self.update_stop)
+
+        self.start_update_task(install, self.finish_tool_updates)
+
+    def show_tool_update_progress(self, progress, _):
+        if not self.closing:
+            name, percent = progress
+            self.update_button.configure(text=f"Updating {name}… {percent}%")
+
+    def finish_tool_updates(self, _, error):
+        self.installing_update = False
+        self.update_busy = False
+        self.tool_updates = []
+        if self.closing:
+            return
+        self.refresh_update_button()
+        self.render(self.downloader.snapshot())
+        if error:
+            messagebox.showerror("Couldn’t update download tools", str(error), parent=self.root)
+        else:
+            messagebox.showinfo("Updates", "Download tools updated.", parent=self.root)
+
     def install_update(self, update, automatic=False):
-        self.pending_auto_update = False
         self.silent_update = automatic and self.is_installed
         self.update_busy = True
         self.installing_update = True
         self.update_stop.clear()
-        self.update_button.configure(text="Downloading update…")
+        self.set_update_status("Downloading update…")
         self.render(self.downloader.snapshot())
         last_percent = -1
 
@@ -551,7 +688,7 @@ class ReelDrop:
 
     def show_update_progress(self, percent, _):
         if not self.closing:
-            self.update_button.configure(text=f"Downloading update… {percent}%")
+            self.set_update_status(f"Downloading update… {percent}%")
 
     def finish_update_install(self, installer, error):
         self.installing_update = False
@@ -563,15 +700,22 @@ class ReelDrop:
         self.refresh_update_button()
         self.render(self.downloader.snapshot())
         if error is not None:
+            if self.startup_splash is not None:
+                self.show_main_window()
             messagebox.showerror("Couldn’t download the update", str(error), parent=self.root)
             return
         command = [str(installer)]
         if self.silent_update:
             command += ["/SILENT", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/AUTOUPDATE=1",
                         f"/WAITFORPID={os.getpid()}", f"/WAITFORPARENT={os.getppid()}"]
+        if self.startup_splash is not None:
+            self.set_update_status("Starting installer…")
+            self.startup_splash.update_idletasks()
         try:
             subprocess.Popen(command, cwd=installer.parent)
         except OSError as launch_error:
+            if self.startup_splash is not None:
+                self.show_main_window()
             messagebox.showerror("Couldn’t open Setup", str(launch_error), parent=self.root)
             return
         self.destroy_window()
@@ -585,7 +729,7 @@ class ReelDrop:
         if self.installing_update:
             self.closing = True
             self.update_stop.set()
-            self.update_button.configure(text="Canceling update…")
+            self.set_update_status("Canceling update…")
         elif self.downloader.snapshot()["phase"] in ACTIVE:
             self.closing = True
             self.request_cancel()
@@ -593,7 +737,7 @@ class ReelDrop:
             self.destroy_window()
 
     def destroy_window(self):
-        for callback in (self.poll_after, self.startup_after, self.download_resize):
+        for callback in (self.poll_after, self.download_resize):
             if callback is not None:
                 self.root.after_cancel(callback)
         self.root.destroy()
@@ -618,10 +762,6 @@ class ReelDrop:
                     os.startfile(state["filepath"])
                 except OSError as error:
                     messagebox.showerror("Couldn’t open the downloaded file", str(error), parent=self.root)
-        if self.pending_auto_update and not self.closing and state["phase"] not in ACTIVE:
-            self.pending_auto_update = False
-            if self.auto_update.get():
-                self.install_update(self.available_update, automatic=True)
         self.poll_after = self.root.after(150, self.tick)
 
     def render(self, state):
@@ -640,11 +780,13 @@ class ReelDrop:
         detail = state.get("filename") or state.get("title", "")
         if phase == "error":
             detail = (state.get("message") or "View details").splitlines()[0][:130]
-        if phase in {"setup", "working"} and state.get("percent") is not None:
-            metrics = [f'{state["percent"]:.0f}%']
+        if phase in {"setup", "working", "processing"}:
+            percent = state.get("percent")
+            metrics = [f"{percent:.0f}%"] if percent is not None else []
             metrics.extend(value.strip() for value in (state.get("speed"), state.get("eta"))
                            if value and value.strip() not in {"", "NA", "Unknown"})
-            detail = "  ·  ".join(filter(None, (detail, *metrics)))
+            items = (*metrics, detail) if phase == "processing" else (detail, *metrics)
+            detail = "  ·  ".join(filter(None, items))
         self.detail.configure(text=detail)
         self.cancel.pack_forget()
         self.details.pack_forget()
@@ -693,11 +835,11 @@ def main():
     load_display_fonts()
     root = TkinterDnD.Tk()
     root.withdraw()
-    ReelDrop(root)
+    app = ReelDrop(root)
     if getattr(sys, "frozen", False):
         # Find system DLLs normally when starting external tools from a frozen app.
         ctypes.windll.kernel32.SetDllDirectoryW(None)
-    root.deiconify()
+    app.open()
     root.mainloop()
 
 

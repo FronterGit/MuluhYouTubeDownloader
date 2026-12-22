@@ -1,0 +1,28 @@
+name: Windows build
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - run: python -m pip install -r requirements-build.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python -m PyInstaller --noconfirm MuluhYouTubeDownloader.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MuluhYouTubeDownloader-Windows
+          path: dist/MuluhYouTubeDownloader.exe
+          if-no-files-found: error

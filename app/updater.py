@@ -13,7 +13,6 @@ import winreg
 
 
 REPOSITORY = "FronterGit/MuluhYouTubeDownloader"
-RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 INSTALLER_NAME = "MuluhYouTubeDownloader-Setup.exe"
 MAX_INSTALLER_SIZE = 256 * 1024 * 1024
 MAX_RELEASE_METADATA = 1024 * 1024
@@ -45,14 +44,11 @@ def version_numbers(version):
 
 
 @dataclass(frozen=True)
-class Update:
+class ReleaseAsset:
     version: str
     size: int
     digest: str
-
-    @property
-    def installer_url(self):
-        return f"https://github.com/{REPOSITORY}/releases/download/v{self.version}/{INSTALLER_NAME}"
+    url: str
 
 
 class ReleaseRedirects(HTTPRedirectHandler):
@@ -71,39 +67,77 @@ def open_release_url(url, accept, allowed_redirects):
     return build_opener(ReleaseRedirects(allowed_redirects)).open(request, timeout=REQUEST_TIMEOUT)
 
 
-def find_update(current_version=APP_VERSION):
-    with open_release_url(RELEASE_API, "application/vnd.github+json", set()) as response:
+def latest_release(repository):
+    with open_release_url(f"https://api.github.com/repos/{repository}/releases/latest",
+                          "application/vnd.github+json", set()) as response:
         body = response.read(MAX_RELEASE_METADATA + 1)
     if len(body) > MAX_RELEASE_METADATA:
         raise ValueError("GitHub returned too much release information.")
     release = json.loads(body)
     if not isinstance(release, dict):
         raise ValueError("GitHub returned invalid release information.")
-    if release.get("draft") or release.get("prerelease"):
-        return None
-    tag = release.get("tag_name")
-    if not isinstance(tag, str) or not tag.startswith("v"):
+    if not isinstance(release.get("tag_name"), str):
         raise ValueError("GitHub returned an unsupported release tag.")
-    version = tag[1:]
-    if version_numbers(version) <= version_numbers(current_version):
-        return None
+    return release
+
+
+def release_asset(repository, release, filename, version, max_size):
+    tag = release["tag_name"]
+    expected_url = f"https://github.com/{repository}/releases/download/{tag}/{filename}"
     assets = release.get("assets")
     if not isinstance(assets, list):
-        raise ValueError("This release has no Windows installer.")
+        raise ValueError("GitHub returned an invalid release asset list.")
     for asset in assets:
-        if not isinstance(asset, dict) or asset.get("name") != INSTALLER_NAME:
+        if not isinstance(asset, dict) or asset.get("name") != filename:
             continue
         size = asset.get("size")
         digest = asset.get("digest")
         if (asset.get("state") != "uploaded" or type(size) is not int or
-                not 0 < size <= MAX_INSTALLER_SIZE or not isinstance(digest, str) or
+                not 0 < size <= max_size or not isinstance(digest, str) or
                 not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
             break
-        update = Update(version, size, digest[7:])
-        if asset.get("browser_download_url") == update.installer_url:
-            return update
+        if asset.get("browser_download_url") == expected_url:
+            return ReleaseAsset(version, size, digest[7:], expected_url)
         break
-    raise ValueError("This release does not provide a verifiable Windows installer.")
+    raise ValueError(f"GitHub did not provide a verifiable {filename}.")
+
+
+def find_update(current_version=APP_VERSION):
+    release = latest_release(REPOSITORY)
+    if release.get("draft") or release.get("prerelease"):
+        return None
+    tag = release["tag_name"]
+    if not tag.startswith("v"):
+        raise ValueError("GitHub returned an unsupported app release tag.")
+    version = tag[1:]
+    if version_numbers(version) <= version_numbers(current_version):
+        return None
+    return release_asset(REPOSITORY, release, INSTALLER_NAME, version, MAX_INSTALLER_SIZE)
+
+
+def download_asset(asset, partial, report, stop):
+    checksum = hashlib.sha256()
+    received = 0
+    percent = -1
+    with open_release_url(asset.url, "application/octet-stream", CDN_HOSTS) as source:
+        with partial.open("xb") as target:
+            while not stop.is_set():
+                chunk = source.read(128 * 1024)
+                if not chunk:
+                    break
+                received += len(chunk)
+                if received > asset.size:
+                    raise RuntimeError("The download was larger than GitHub reported.")
+                target.write(chunk)
+                checksum.update(chunk)
+                progress = received * 100 // asset.size
+                if percent != progress:
+                    percent = progress
+                    report(progress)
+    if stop.is_set():
+        raise RuntimeError("Update canceled.")
+    if received != asset.size or checksum.hexdigest() != asset.digest:
+        raise RuntimeError("The download did not match GitHub’s checksum. Try checking for updates again.")
 
 
 def download_installer(update, cache, report, stop):
@@ -113,24 +147,7 @@ def download_installer(update, cache, report, stop):
     partial = folder / "installer.part"
     installer = folder / INSTALLER_NAME
     try:
-        checksum = hashlib.sha256()
-        received = 0
-        with open_release_url(update.installer_url, "application/octet-stream", CDN_HOSTS) as source:
-            with partial.open("xb") as target:
-                while not stop.is_set():
-                    chunk = source.read(128 * 1024)
-                    if not chunk:
-                        break
-                    received += len(chunk)
-                    if received > update.size:
-                        raise RuntimeError("The installer was larger than GitHub reported.")
-                    target.write(chunk)
-                    checksum.update(chunk)
-                    report(received * 100 // update.size)
-        if stop.is_set():
-            raise RuntimeError("Update canceled.")
-        if received != update.size or checksum.hexdigest() != update.digest:
-            raise RuntimeError("The installer did not match GitHub’s checksum. Try checking for updates again.")
+        download_asset(update, partial, report, stop)
         partial.replace(installer)
         return installer
     finally:

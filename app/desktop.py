@@ -17,7 +17,7 @@ import webbrowser
 
 from tkinterdnd2 import COPY, DND_TEXT, REFUSE_DROP, TkinterDnD
 
-from downloader import APP_NAME, DESTINATION, RUNTIME, VIDEO, Downloader, youtube_url
+from downloader import APP_NAME, DESTINATION, H264_MP4, RUNTIME, VIDEO, Downloader, youtube_url
 from palettes import PALETTES
 from preferences import Options, load_options, write_setting
 from rounded_button import rounded_background
@@ -28,7 +28,7 @@ FONT = "Segoe UI"
 DISPLAY_FONT = "Open Sans"
 FOLDER_SETTING = RUNTIME / "save-folder.txt"
 OPTIONS_SETTING = RUNTIME / "options.json"
-FORMATS = {"MP4 video": "mp4", "MKV video": "mkv", "MP3 audio": "mp3",
+FORMATS = {"MP4 video": "mp4", "MP4 (H.264 + AAC)": H264_MP4, "MKV video": "mkv", "MP3 audio": "mp3",
            "M4A audio": "m4a", "WAV audio": "wav"}
 RESOLUTIONS = {"Best available": "best", **{
     f"Prefer {name}": value for name, value in (

@@ -23,7 +23,8 @@ YTDLP = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
 FFMPEG = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
 FFMPEG_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 DENO = "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
-VIDEO = {"mp4", "mkv"}
+H264_MP4 = "h264"
+VIDEO = {"mp4", "mkv", H264_MP4}
 AUDIO = {"mp3", "m4a", "wav"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -55,12 +56,13 @@ def download_command(tools, url, format_name, quality, folder):
     engine, probe_dir, runtime = tools
     title = "%(title)s [%(id)s]"
     if format_name in VIDEO:
-        title += f" [{format_name} %(resolution|video)s]"
+        format_label = "H.264" if format_name == H264_MP4 else format_name
+        title += f" [{format_label} %(resolution|video)s]"
     elif format_name == "mp3" and quality != "best":
         title += f" [mp3 {quality}k]"
     else:
         title += f" [{format_name}]"
-    partials = RUNTIME / "partials" / f"{format_name}-{quality}"
+    partials = folder if format_name == H264_MP4 else RUNTIME / "partials" / f"{format_name}-{quality}"
     command = [
         engine, "--ignore-config", "--no-cache-dir", "--no-playlist", "--no-simulate",
         "--no-colors", "--newline", "--progress", "--encoding", "utf-8",
@@ -84,8 +86,20 @@ def download_command(tools, url, format_name, quality, folder):
         if format_name == "mp4":
             command += ["-f", "bv[ext=mp4]+ba[ext=m4a]/b[ext=mp4]", "--merge-output-format", "mp4"]
         else:
-            command += ["-f", "bv+ba/b", "--merge-output-format", "mkv", "--remux-video", "mkv"]
+            command += ["-f", "bv+ba/b", "--merge-output-format", "mkv"]
+            if format_name == "mkv":
+                command += ["--remux-video", "mkv"]
     return [*command, "--", url]
+
+
+def h264_command(ffmpeg_dir, source, output):
+    return [
+        str(Path(ffmpeg_dir) / "ffmpeg.exe"), "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output),
+    ]
 
 
 class Canceled(Exception):
@@ -175,23 +189,32 @@ class Downloader:
             fetch("Deno", DENO, "deno.exe")
         return str(engine), str(RUNTIME), f"deno:{deno}"
 
+    def spawn(self, command):
+        with self.lock:
+            if self.stop.is_set():
+                raise Canceled()
+            self.process = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", creationflags=NO_WINDOW,
+            )
+            return self.process
+
     def run(self, url, format_name, quality, folder):
         terminal = {"phase": "error", "message": "The download stopped unexpectedly."}
         process = None
+        scratch = None
+        conversion = None
         try:
             tools = self.setup()
             folder.mkdir(parents=True, exist_ok=True)
+            download_folder = folder
+            if format_name == H264_MP4:
+                # Keep the source and incomplete encode away from finished files.
+                scratch = tempfile.TemporaryDirectory(prefix=".muluh-", dir=folder, ignore_cleanup_errors=True)
+                download_folder = Path(scratch.name)
             self.update(phase="working", message="Checking the YouTube link…", percent=None)
-            command = download_command(tools, url, format_name, quality, folder)
-            with self.lock:
-                if self.stop.is_set():
-                    raise Canceled()
-                self.process = subprocess.Popen(
-                    command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                    errors="replace", creationflags=NO_WINDOW,
-                )
-                process = self.process
+            process = self.spawn(download_command(tools, url, format_name, quality, download_folder))
             file_path = None
             errors = []
             with process.stdout:
@@ -217,6 +240,18 @@ class Downloader:
                 raise Canceled()
             if code or file_path is None or not file_path.is_file():
                 raise RuntimeError("\n".join(errors[-3:]) or "yt-dlp didn’t produce a file. Try another format or link.")
+            if format_name == H264_MP4:
+                self.update(phase="processing", message="Encoding H.264 and AAC…", percent=None, speed=None, eta=None)
+                encoded = download_folder / "encoded.mp4"
+                process = self.spawn(h264_command(tools[1], file_path, encoded))
+                output, _ = process.communicate()
+                if self.stop.is_set():
+                    raise Canceled()
+                if process.returncode or not encoded.is_file():
+                    detail = "\n".join(output.strip().splitlines()[-3:])
+                    raise RuntimeError(f"FFmpeg couldn’t create the H.264 MP4.\n{detail}".strip())
+                file_path = folder / file_path.with_suffix(".mp4").name
+                conversion = (encoded, file_path)
             terminal = {"phase": "done", "message": "Download complete",
                         "filename": file_path.name, "filepath": str(file_path), "percent": 100}
         except Canceled:
@@ -232,6 +267,14 @@ class Downloader:
                 self.state.update(percent=None, speed=None, eta=None)
                 if self.stop.is_set():
                     terminal = {"phase": "canceled", "message": "Download canceled"}
+                elif conversion is not None:
+                    encoded, destination = conversion
+                    try:
+                        encoded.replace(destination)
+                    except OSError as error:
+                        terminal = {"phase": "error", "message": f"Couldn’t save the H.264 MP4.\n{error}"}
+                if scratch is not None:
+                    scratch.cleanup()
                 self.state.update(terminal)
 
     def cancel(self):

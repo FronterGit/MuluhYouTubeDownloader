@@ -10,8 +10,10 @@ Get the installer or portable executable from [GitHub Releases](https://github.c
 
 1. Run `MuluhYouTubeDownloader-Setup.exe` on 64-bit Windows. Choose where to install the app, where to save downloads, and which shortcuts to add. Select **Run MuluhYouTubeDownloader** on the final screen to open the app. The portable `MuluhYouTubeDownloader.exe` also runs directly.
 2. Paste or drag in a YouTube video link.
-3. Choose MP4, MKV, MP3, M4A, or WAV and pick a quality option.
+3. Choose MP4, MP4 (H.264 + AAC), MKV, MP3, M4A, or WAV and pick a quality option.
 4. Choose a folder with **Browse…** and click **Download file**. The app remembers your folder. You can use **Open folder** to find the saved files.
+
+Use **MP4 (H.264 + AAC)** for editors such as After Effects. This option takes extra time to convert the video.
 
 When a download starts, the app checks its own tools folder for yt-dlp, FFmpeg with FFprobe, and Deno. It reuses tools it has already downloaded and fetches missing ones. The installer includes Python and the desktop app.
 

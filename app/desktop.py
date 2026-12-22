@@ -23,6 +23,7 @@ from palettes import PALETTES
 from preferences import Options, load_options, write_setting
 from rounded_button import rounded_background
 from updater import APP_VERSION, REPOSITORY, download_installer, find_update, installed_copy
+from window_icons import WindowIcons
 
 
 FONT = "Segoe UI"
@@ -79,7 +80,8 @@ class ReelDrop:
         self.theme_widgets = []
         root.title(f"{APP_NAME} — YouTube downloader")
         self.paint(root, bg="paper")
-        root.iconbitmap(str(Path(__file__).with_name("icon.ico")))
+        self.window_icons = WindowIcons(Path(__file__).with_name("icon.ico"))
+        self.window_icons.attach(root)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
         self.size_window()
@@ -97,7 +99,7 @@ class ReelDrop:
         splash = tk.Toplevel(self.root)
         splash.withdraw()
         splash.title(APP_NAME)
-        splash.iconbitmap(str(Path(__file__).with_name("icon.ico")))
+        self.window_icons.attach(splash)
         splash.resizable(False, False)
         splash.configure(bg=self.palette.paper)
         splash.protocol("WM_DELETE_WINDOW", self.close)
@@ -741,6 +743,7 @@ class ReelDrop:
             if callback is not None:
                 self.root.after_cancel(callback)
         self.root.destroy()
+        self.window_icons.close()
 
     def tick(self):
         self.poll_after = None

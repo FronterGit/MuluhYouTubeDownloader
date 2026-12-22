@@ -3,7 +3,7 @@ from pathlib import Path
 
 app = Path(SPECPATH) / "app"
 assets = (
-    "reeldrop.ico",
+    "icon.ico",
     "Third-party notices.txt",
     "OpenSans-Regular.ttf",
     "OpenSans-Bold.ttf",
@@ -25,5 +25,5 @@ exe = EXE(
     name="MuluhYouTubeDownloader",
     console=False,
     manifest=str(app / "desktop.manifest"),
-    icon=str(app / "reeldrop.ico"),
+    icon=str(app / "icon.ico"),
 )

@@ -23,4 +23,4 @@ for y in range(size):
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
 png += chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
 header = struct.pack("<HHHBBBBHHII", 0, 1, 1, size, size, 0, 0, 1, 32, len(png), 22)
-Path(__file__).with_name("reeldrop.ico").write_bytes(header + png)
+Path(__file__).with_name("icon.ico").write_bytes(header + png)

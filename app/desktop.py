@@ -60,7 +60,7 @@ class ReelDrop:
         self.error = tk.StringVar()
         root.title(f"{APP_NAME} — YouTube downloader")
         root.configure(background=PAPER)
-        root.iconbitmap(str(Path(__file__).with_name("reeldrop.ico")))
+        root.iconbitmap(str(Path(__file__).with_name("icon.ico")))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.build()
         self.size_window()

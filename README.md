@@ -2,14 +2,18 @@
 
 MuluhYouTubeDownloader is a Windows desktop app for saving YouTube videos and audio with yt-dlp.
 
+## Download
+
+Get the installer or portable executable from [GitHub Releases](https://github.com/FronterGit/MuluhYouTubeDownloader/releases/latest).
+
 ## Use the app
 
-1. Open `MuluhYouTubeDownloader.exe` on 64-bit Windows.
+1. Run `MuluhYouTubeDownloader-Setup.exe` on 64-bit Windows. Choose where to install the app, where to save downloads, and which shortcuts to add. Select **Run MuluhYouTubeDownloader** on the final screen to open the app. The portable `MuluhYouTubeDownloader.exe` also runs directly.
 2. Paste or drag in a YouTube video link.
 3. Choose MP4, MKV, MP3, M4A, or WAV and pick a quality option.
 4. Choose a folder with **Browse…** and click **Download file**. The app remembers your folder. You can use **Open folder** to find the saved files.
 
-The first download fetches the required yt-dlp, FFmpeg, and Deno tools. The desktop app runs without a browser or local web server.
+When a download starts, the app checks its own tools folder for yt-dlp, FFmpeg with FFprobe, and Deno. It reuses tools it has already downloaded and fetches missing ones. The installer includes Python and the desktop app.
 
 ## Build on Windows
 
@@ -22,5 +26,7 @@ python -m venv .venv
 ```
 
 The build produces `dist\MuluhYouTubeDownloader.exe`. The executable bundles Python, Open Sans, and the desktop UI.
+
+To package it as a Windows installer, open `installer\setup.iss` in [Inno Setup 7](https://jrsoftware.org/inno-setup/downloads) and compile it after building the app. The installer will be in `dist\installer`.
 
 The third-party notices and Open Sans license are in the [app folder](app/).
